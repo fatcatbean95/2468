@@ -1,0 +1,182 @@
+<!DOCTYPE html>
+<html lang="zh-TW">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>個人物資共享管理系統</title>
+    <script src="https://cdn.jsdelivr.net/npm/@tailwindcss/browser@4"></script>
+    <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+</head>
+<body class="bg-gray-100 p-4 md:p-8">
+
+    <div class="max-w-4xl mx-auto bg-white p-6 rounded-xl shadow-md">
+        <h1 class="text-2xl font-bold mb-6 text-gray-800 text-center">📦 物資存貨管理系統 (共享版)</h1>
+
+        <div class="bg-gray-50 p-4 rounded-lg mb-6 border border-gray-200">
+            <h2 class="text-lg font-semibold mb-3 text-gray-700">➕ 新增物資</h2>
+            <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
+                <input type="text" id="pName" placeholder="貨品名稱" class="border p-2 rounded">
+                <input type="number" id="pCount" placeholder="初始數量" class="border p-2 rounded" value="1">
+                <input type="date" id="pDate" placeholder="到期日" class="border p-2 rounded">
+                <input type="file" id="pImage" accept="image/*" class="border p-1 rounded text-sm">
+            </div>
+            <button onclick="addItem()" class="mt-4 w-full bg-blue-500 hover:bg-blue-600 text-white font-bold py-2 px-4 rounded transition">
+                加入清單
+            </button>
+        </div>
+
+        <div class="mb-4">
+            <input type="text" id="searchBar" oninput="renderList()" placeholder="🔍 搜尋貨品名稱..." class="w-full border p-2 rounded">
+        </div>
+
+        <div class="overflow-x-auto">
+            <table class="w-full table-auto border-collapse">
+                <thead>
+                    <tr class="bg-gray-200 text-gray-700 text-left text-sm">
+                        <th class="p-3">圖片</th>
+                        <th class="p-3">名稱</th>
+                        <th class="p-3">數量</th>
+                        <th class="p-3">到期日</th>
+                        <th class="p-3">操作</th>
+                    </tr>
+                </thead>
+                <tbody id="inventoryBody">
+                    </tbody>
+            </table>
+        </div>
+    </div>
+
+    <script>
+        // === ⚠️ 請在此處填入你的 Supabase 設定 ===
+        const SUPABASE_URL = "sb_publishable_Sxuf9iOkQk-jXfzmqCGtMQ_XYirBvvK"; 
+        const SUPABASE_KEY = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImRkaXhzZmtsZGtzbGxjZ2Rtb2JpIiwicm9sZSI6ImFub24iLCJpYXQiOjE3ODI4MjYyMTEsImV4cCI6MjA5ODQwMjIxMX0.ZhHyLtwDFNThgYeKNH86ZvMO5w936pM3S1LSIv0W5Eo";
+        
+        let supabase = null;
+        let inventory = [];
+
+        // 初始化 Supabase
+        if(SUPABASE_URL !== "YOUR_SUPABASE_URL") {
+            supabase = supabase.createClient(SUPABASE_URL, SUPABASE_KEY);
+            fetchData();
+            // 每 5 秒自動重新整理，確保 3 人同步
+            setInterval(fetchData, 5000);
+        } else {
+            // 若未設定 Supabase，先用本地暫存替代（無法共享）
+            inventory = JSON.parse(localStorage.getItem('local_inv')) || [];
+            setTimeout(() => alert("⚠️ 請設定 Supabase 以啟用3人共享與圖片功能！目前僅為本地展示模式。"), 500);
+        }
+
+        // 從雲端取得資料
+        async function fetchData() {
+            if(!supabase) return;
+            const { data, error } = await supabase.from('items').select('*').order('created_at', { ascending: false });
+            if (!error) {
+                inventory = data;
+                renderList();
+            }
+        }
+
+        // 渲染畫面
+        function renderList() {
+            const body = document.getElementById('inventoryBody');
+            const searchKeyword = document.getElementById('searchBar').value.toLowerCase();
+            body.innerHTML = '';
+
+            const filtered = inventory.filter(item => item.name.toLowerCase().includes(searchKeyword));
+
+            filtered.forEach((item, index) => {
+                const isLowStock = item.count <= 3; // 📢 低存放量警告門檻：3件
+                const isExpired = item.expiry_date && new Date(item.expiry_date) < new Date();
+
+                const tr = document.createElement('tr');
+                tr.className = `border-b transition ${isLowStock ? 'bg-red-50' : 'hover:bg-gray-50'}`;
+
+                // 圖片處理
+                const imgHtml = item.image_url ? 
+                    `<img src="${item.image_url}" class="w-12 h-12 object-cover rounded">` : 
+                    `<div class="w-12 h-12 bg-gray-300 rounded flex items-center justify-center text-xs text-gray-500">無圖</div>`;
+
+                tr.innerHTML = `
+                    <td class="p-3">${imgHtml}</td>
+                    <td class="p-3 font-medium text-gray-800">
+                        ${item.name}
+                        ${isLowStock ? '<span class="ml-2 px-1.5 py-0.5 text-xs bg-red-500 text-white rounded font-bold">⚠️ 低庫存</span>' : ''}
+                    </td>
+                    <td class="p-3 font-bold text-lg">
+                        <button onclick="changeCount('${item.id || index}', -1)" class="bg-gray-300 px-2 rounded hover:bg-gray-400">-</button>
+                        <span class="mx-3 ${isLowStock ? 'text-red-600' : 'text-gray-700'}">${item.count}</span>
+                        <button onclick="changeCount('${item.id || index}', 1)" class="bg-gray-300 px-2 rounded hover:bg-gray-400">+</button>
+                    </td>
+                    <td class="p-3 ${isExpired ? 'text-red-500 font-bold underline' : 'text-gray-600'}">
+                        ${item.expiry_date || '未設定'} ${isExpired ? '(已過期)' : ''}
+                    </td>
+                    <td class="p-3">
+                        <button onclick="deleteItem('${item.id || index}')" class="text-red-500 hover:text-red-700 text-sm font-semibold">刪除</button>
+                    </td>
+                `;
+                body.appendChild(tr);
+            });
+        }
+
+        // 新增物資
+        // 新增物資（修正 Bug 版）
+        async function addItem() {
+            const name = document.getElementById('pName').value.trim();
+            const count = parseInt(document.getElementById('pCount').value) || 0;
+            const expiry_date = document.getElementById('pDate').value;
+            const imageFile = document.getElementById('pImage').files[0];
+
+            if (!name) return alert('請輸入貨品名稱！');
+
+            let image_url = "";
+
+            if (supabase) {
+                // 有設定 Supabase，正常走雲端流程
+                if (imageFile) {
+                    const fileExt = imageFile.name.split('.').pop();
+                    const fileName = `${Date.now()}.${fileExt}`;
+                    const { error: uploadError } = await supabase.storage.from('item-images').upload(fileName, imageFile);
+                    if (!uploadError) {
+                        const { data } = supabase.storage.from('item-images').getPublicUrl(fileName);
+                        image_url = data.publicUrl;
+                    }
+                }
+                await supabase.from('items').insert([{ name, count, expiry_date, image_url }]);
+                fetchData();
+            } else {
+                // 本地端展示模式：將圖片轉成暫時的本地預覽網址
+                if (imageFile) {
+                    image_url = URL.createObjectURL(imageFile);
+                }
+                inventory.push({ name, count, expiry_date, image_url });
+                localStorage.setItem('local_inv', JSON.stringify(inventory));
+                renderList();
+            }
+
+            // 清空表單
+            document.getElementById('pName').value = '';
+            document.getElementById('pCount').value = '1';
+            document.getElementById('pDate').value = '';
+            document.getElementById('pImage').value = '';
+        }
+            }
+        }
+
+        // 刪除項目
+        async function deleteItem(idOrIndex) {
+            if(!confirm("確定要刪除嗎？")) return;
+            if (supabase) {
+                await supabase.from('items').delete().eq('id', idOrIndex);
+                fetchData();
+            } else {
+                inventory.splice(idOrIndex, 1);
+                localStorage.setItem('local_inv', JSON.stringify(inventory));
+                renderList();
+            }
+        }
+
+        // 初始載入
+        renderList();
+    </script>
+</body>
+</html>
